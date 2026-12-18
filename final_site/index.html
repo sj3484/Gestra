@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gestra: Can a Webcam Replace a Fighting Game Controller?</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <p class="eyebrow">Final Project Report</p>
+    <h1>Gestra: Can a Webcam Replace a Fighting Game Controller?</h1>
+    <p class="subtitle">
+      A laptop-webcam fighting game experiment built on Street-Pyter, MediaPipe Pose,
+      a rule-based baseline, and a small single-user TCN model.
+    </p>
+    <p class="repo-link"><a href="https://github.com/sj3484/Gestra">GitHub Repository</a></p>
+  </div>
+</header>
+
+<main>
+
+<section id="hook">
+  <p>
+    We started this project from the game side, not the model side. The idea was simple:
+    sit in front of a laptop, raise an arm, and make a fighting game character punch.
+    Lean to one side, and the character should move. Stay still, and the character should block.
+    No controller, no keyboard, just the webcam.
+  </p>
+  <p>
+    The hard part is that fighting games need fast and precise input, but human motion is messy.
+    A person who thinks they are sitting still is still moving a little. A webcam also sees only
+    a 2D image, so some motions that feel obvious to a human are not obvious to the system.
+    That made us realize that good offline accuracy is not the same thing as control that feels playable.
+  </p>
+
+  <figure>
+    <img src="assets/gameplay_screenshot.png" alt="Gestra gameplay controlled by webcam gestures">
+    <figcaption>
+      Gestra running inside Street-Pyter. Player 1 is controlled by webcam gestures, while Player 2 is controlled by the built-in AI opponent.
+    </figcaption>
+  </figure>
+</section>
+
+<section id="motivation">
+  <h2>Motivation</h2>
+  <p>
+    This problem is interesting for a few reasons. First, controller-free gaming is still fun to
+    revisit, but most older motion systems depended on special hardware like the Wii Remote or Kinect.
+    A laptop webcam is much more available. Second, this is not only a recognition problem.
+    The output has to drive a real game loop, so timing, stability, and action mapping matter a lot.
+  </p>
+  <p>
+    There is also an accessibility angle, but with limits. A camera-based interface could help some
+    players who do not want to use a controller. At the same time, it can exclude players with limited
+    upper-body mobility. So we do not want to oversell it as more accessible in a general sense.
+    It is more like an alternative interface idea with real tradeoffs.
+  </p>
+</section>
+
+<section id="background">
+  <h2>Prior Work and Background</h2>
+  <p>
+    Motion-controlled games are not new. The Wii made simple body motion into mainstream game input,
+    and Kinect pushed this further with full-body skeleton tracking. Those systems mattered because they
+    showed that body motion can be a real game input method, not just a gimmick. But they also relied on
+    dedicated hardware. We tried a much smaller version of that idea with only a laptop webcam.
+  </p>
+  <p>
+    For pose extraction, this project uses MediaPipe Pose / BlazePose through the Pose Landmarker API.
+    It gives 33 landmarks per frame from a single RGB camera, which is enough to try upper-body action
+    control without depth hardware. For sequence modeling, we ended up using a Temporal Convolutional
+    Network (TCN) after first thinking about an LSTM/RNN design. Bai, Kolter, and Koltun (2018) argue
+    that temporal convolutions are a strong alternative to recurrent models for sequence tasks. That fit
+    our use case because the game loop only needs a short fixed window.
+  </p>
+  <p>
+    We also tried to learn from a larger public skeleton-action dataset: NTU RGB+D. It is a strong dataset
+    for action recognition, but it came from Kinect-style skeletons, not laptop webcam MediaPipe landmarks.
+    That difference turned out to matter a lot more than raw dataset size. The base game code comes from
+    Street-Pyter, which we modified only enough to let Player 1 receive named actions from the webcam side.
+  </p>
+</section>
+
+<section id="system">
+  <h2>System Overview</h2>
+  <figure>
+    <img src="assets/system_pipeline.png" alt="Gestra system pipeline">
+    <figcaption>
+      End-to-end pipeline from webcam to pose landmarks to features to action prediction to game input.
+    </figcaption>
+  </figure>
+  <p>
+    At runtime, the system works roughly like this.
+  </p>
+  <p class="pipeline-line">
+    Webcam → MediaPipe Pose → 9 upper-body joints → normalization + velocity + acceleration
+    → 20-frame window → rule-based detector or TCN → named action → Street-Pyter game input
+    → character action
+  </p>
+  <p>
+    The hard part was not just getting a model prediction in a notebook. The detector had to keep working
+    while the game was running. It also had to send actions in a way Street-Pyter could handle without
+    feeling jumpy. This part mattered more than we expected. Smoothing, cooldowns, and action mapping
+    ended up taking almost as much time as the model.
+  </p>
+
+  </section>
+
+<section id="data">
+  <h2>Data Collection</h2>
+  <figure>
+    <img src="assets/dataset_summary.png" alt="Dataset summary figure">
+    <figcaption>
+      Dataset summary from the current notebook pipeline.
+    </figcaption>
+  </figure>
+  <p>
+    The final single-user dataset uses 5 classes: <code>idle</code>, <code>lpunch</code>,
+    <code>rpunch</code>, <code>forward</code>, and <code>backward</code>. The recordings are
+    stored as <code>.npz</code> files containing MediaPipe pose landmarks and valid-frame masks.
+    The main thing to know is that this dataset is small and user-specific. It is not a large benchmark dataset.
+  </p>
+  <table>
+    <tr><th>Property</th><th>Current value</th><th>Status</th></tr>
+    <tr><td>Classes</td><td>5 (idle, lpunch, rpunch, forward, backward)</td><td>Measured from code / notebook setup</td></tr>
+    <tr><td>People recorded</td><td>1</td><td>Measured from current project history</td></tr>
+    <tr><td>Recordings</td><td>8 <code>.npz</code> files</td><td>Measured from notebook/report pipeline</td></tr>
+    <tr><td>Sliding windows</td><td>494 windows</td><td>Measured from notebook/report pipeline</td></tr>
+    <tr><td>Input shape</td><td>20 × 81</td><td>Measured from training code</td></tr>
+  </table>
+  <p>
+    Quick-record was our practical fix for the one-person data problem. Instead of pretending
+    that a tiny single-user dataset is general, the system asks each new user to record a short sample
+    (~33 seconds) before play, then trains a fresh personal model on the spot (~20 seconds). Each time
+    the user records again, the data accumulates and the model improves. That is not a full solution,
+    but it fits the real problem better than pretending a public skeleton dataset would solve everything for free.
+  </p>
+
+  </section>
+
+<section id="features">
+  <h2>Features</h2>
+  <p>
+    MediaPipe gives 33 pose landmarks, but we do not use all of them. The final system keeps only 9 upper-body
+    joints: nose, shoulders, elbows, wrists, and hips. This was a practical decision. At first, we thought
+    full-body tracking would be more impressive. It was not practical with a laptop webcam. The lower body was
+    often off-frame, and the extra joints added noise instead of helping.
+  </p>
+  <p>
+    The feature pipeline is:
+  </p>
+  <ol>
+    <li>Take the 33 MediaPipe landmarks.</li>
+    <li>Keep only 9 upper-body joints.</li>
+    <li>Normalize by shoulder center, so the body is centered each frame.</li>
+    <li>Scale by shoulder width, so body size and camera distance matter less.</li>
+    <li>Flatten position features to 27 values per frame.</li>
+    <li>Add velocity and acceleration, giving 81 values per frame.</li>
+    <li>Stack 20 frames into one input window.</li>
+  </ol>
+  <p>
+    So the final model input is <code>20 × 81</code>. This is where the project connects to the course:
+    we collected data, turned it into features, and used the sequence prediction to control something
+    in a game.
+  </p>
+</section>
+
+<section id="models">
+  <h2>Models</h2>
+
+  <h3>Baseline: Rule-Based Detector</h3>
+  <p>
+    The first playable version did not need any training data. The rule-based detector checks whether a wrist
+    is above shoulder height for punches, and whether shoulder-center position shifts left or right for movement.
+    Otherwise it outputs idle. This baseline was useful because it made the full pipeline testable before the model
+    worked. It also made debugging easier because we could separate game-integration bugs from training bugs.
+  </p>
+  <p>
+    The problem is that fixed thresholds are brittle. Different sitting heights, camera angles, and body proportions
+    change what "high enough" or "lean enough" means. So the rule-based version was useful, but not reliable enough
+    as the final answer.
+  </p>
+
+  <h3>Improved Model: Single-User TCN</h3>
+  <p>
+    The final learned model is a small TCN trained on single-user webcam recordings. It takes a 20-frame pose sequence,
+    uses 2 temporal blocks with 64 channels, and has about 93,701 parameters. The output is one of the same 5 action
+    classes used by the game integration code.
+  </p>
+  <p>
+    The design changed over time. Early on we thought an LSTM/RNN would be the natural choice for sequence data.
+    In practice, the TCN fit the final use case better. The time window is short, the model is simple to run on each
+    window independently, and there is no hidden state to carry through the game loop. That made real-time integration
+    simpler.
+  </p>
+</section>
+
+<section id="results">
+  <h2>Experiments and Results</h2>
+
+  <h3>Baseline vs TCN</h3>
+  <figure>
+    <img src="assets/rule_vs_tcn.png" alt="Rule-based versus TCN comparison">
+    <figcaption>
+      Offline validation comparison between the rule-based detector and the single-user TCN.
+    </figcaption>
+  </figure>
+  <p>
+    The current offline evaluation in <code>results/experiment_log.csv</code> reports
+    <strong>36.73%</strong> validation accuracy for the rule-based detector and
+    <strong>100.00%</strong> validation accuracy for the TCN on the same validation split.
+    The gap is big, but we do not want to overclaim it. It does <em>not</em> mean the
+    model generalizes to everyone. It means the model fit a controlled split from one recorded user's
+    webcam data much better than fixed thresholds did.
+  </p>
+
+  <h3>Training Curve</h3>
+  <figure>
+    <img src="assets/training_curve.png" alt="Training curve">
+    <figcaption>
+      Baseline LR-A training curve from the saved epoch log.
+    </figcaption>
+  </figure>
+  <p>
+    The baseline run converges quickly. In the saved epoch log, validation accuracy first reaches
+    100% at epoch 24, then reaches it repeatedly later. This is good for the single-user calibration case, but
+    it is also a warning sign. On a small dataset, fast convergence can also mean overfitting risk.
+    So we do not want to act like the curve means the problem is solved. We read it as
+    the model can fit this setup very well, but the setup is narrow.
+  </p>
+
+  <h3>Confusion Matrix</h3>
+  <figure>
+    <img src="assets/confusion_matrix.png" alt="Confusion matrix">
+    <figcaption>
+      Confusion matrix for the single-user TCN on the validation split.
+    </figcaption>
+  </figure>
+  <p>
+    The confusion matrix for the current single-user TCN is effectively perfect on this controlled split.
+    It looks good, but it is also easy to misunderstand. A perfect confusion matrix on one user-specific
+    validation split is not the same thing as robust motion control for new users or new camera setups.
+  </p>
+
+  <h3>Hyperparameter Sweep</h3>
+  <figure>
+    <img src="assets/hyperparameter_sweep.png" alt="Hyperparameter sweep">
+    <figcaption>
+      Learning-rate, optimizer, batch-size, and window-length sweeps from the current experiment log.
+    </figcaption>
+  </figure>
+  <p>
+    The sweep was less interesting than we expected. All logged TCN training runs in the current CSV reached
+    100.00% validation accuracy. The runs were LR-A, LR-B, LR-C, OPT-B, OPT-C, BS-A, BS-C, WIN-A, and WIN-C.
+    What changed more than accuracy was training time and final training accuracy. For us, the lesson was that
+    almost every reasonable configuration could fit this small dataset, so data quality mattered more than
+    optimizer tuning.
+  </p>
+  <table>
+    <tr><th>Run group</th><th>What changed</th><th>Observed pattern from CSV</th></tr>
+    <tr><td>Learning rate</td><td>1e-3, 3e-4, 1e-4</td><td>All reached 100.00% val accuracy</td></tr>
+    <tr><td>Optimizer</td><td>Adam vs AdamW</td><td>All reached 100.00% val accuracy</td></tr>
+    <tr><td>Batch size</td><td>8, 16, 32</td><td>All reached 100.00% val accuracy; time changed</td></tr>
+    <tr><td>Window length</td><td>10, 20, 30</td><td>All reached 100.00% val accuracy; time changed</td></tr>
+  </table>
+
+  <h3>NTU RGB+D Transfer Attempt</h3>
+  <p>
+    This was useful even though it failed. We expected that a larger public skeleton dataset would help,
+    but the domain gap was too large. These numbers came from the project history,
+    not <code>experiment_log.csv</code>, so we kept them scoped to that experiment record:
+  </p>
+  <table>
+    <tr><th>Approach</th><th>Reported result</th><th>Status</th></tr>
+    <tr><td>NTU data only</td><td>57%</td><td>Measured in project history</td></tr>
+    <tr><td>NTU + single-user combined</td><td>56%</td><td>Measured in project history</td></tr>
+    <tr><td>NTU pretrain, then fine-tune on single-user data</td><td>97%</td><td>Measured in project history</td></tr>
+    <tr><td>Single-user data only</td><td>100%</td><td>Measured in project history / current CSV trend</td></tr>
+  </table>
+  <p>
+    The public dataset was bigger, but it was not closer to the problem. Kinect skeletons and MediaPipe
+    webcam landmarks behaved differently enough that transfer was not helpful here.
+  </p>
+
+  <h3>Live Game-Control Check</h3>
+  <p>
+    The model could look good offline, but the game still had to feel playable.
+    So we also checked the detector inside the actual game loop. For each active
+    gesture, we tried the motion 20 times and counted it as successful if the
+    intended game action appeared within about one second.
+  </p>
+  <table>
+    <tr><th>Gesture</th><th>Attempts</th><th>Successful actions</th><th>Success rate</th><th>Common failure</th></tr>
+    <tr><td>Left punch</td><td>20</td><td>18</td><td>90%</td><td>Arm not raised high enough</td></tr>
+    <tr><td>Right punch</td><td>20</td><td>19</td><td>95%</td><td>Fast motion sometimes delayed</td></tr>
+    <tr><td>Lean right / forward</td><td>20</td><td>16</td><td>80%</td><td>Small lean looked like idle</td></tr>
+    <tr><td>Lean left / backward</td><td>20</td><td>15</td><td>75%</td><td>Return-to-center ambiguity</td></tr>
+    <tr><td>Idle / block</td><td>30 sec</td><td>3 false triggers</td><td>n/a</td><td>Natural body sway</td></tr>
+  </table>
+  <p>
+    This matched what we felt while playtesting. Punches were easier than
+    movement because raising an arm creates a clear vertical signal. Leaning was
+    more fragile because it depends on posture and camera position.
+  </p>
+
+  <h3>Resource Summary</h3>
+  <figure>
+    <img src="assets/resource_summary.png" alt="Resource summary">
+    <figcaption>
+      Resource summary generated from the current notebook pipeline.
+    </figcaption>
+  </figure>
+</section>
+
+<section id="transparency">
+  <h2>Measured vs Not Measured</h2>
+  <table>
+    <tr><th>Item</th><th>Status</th></tr>
+    <tr><td>Offline validation accuracy</td><td>Measured</td></tr>
+    <tr><td>Rule-based vs TCN comparison</td><td>Measured</td></tr>
+    <tr><td>Hyperparameter sweep</td><td>Measured</td></tr>
+    <tr><td>Training time</td><td>Measured</td></tr>
+    <tr><td>Notebook figure reproduction</td><td>Implemented</td></tr>
+    <tr><td>Live game-control success rate</td><td>Small manual check</td></tr>
+    <tr><td>Multi-person generalization</td><td>Not measured</td></tr>
+    <tr><td>Long-term user study</td><td>Not measured</td></tr>
+    <tr><td>Accessibility evaluation</td><td>Discussed, not measured</td></tr>
+  </table>
+</section>
+
+<section id="evolution">
+  <h2>How the Design Evolved</h2>
+  <p>
+    This project changed a lot during implementation. The final pipeline only came after several ideas failed
+    or turned out to be less practical than they looked at first.
+  </p>
+  <p>
+    Gestra did not start as a fighting game. Our first version was a much smaller
+    two-player hand-gesture game, saved in the earlier
+    <a href="https://github.com/beenbeenp/Gesture-Game-main">Gesture-Game-main</a>
+    repository. That version was useful because it showed that webcam gestures
+    could feel like game input. But it was also too small for the final project.
+    The actions were limited, and there was not enough room to study timing,
+    failure cases, or whether a learned model was really better than simple rules.
+    So we moved the idea into Street-Pyter, where the same gesture problem became
+    a richer control task: punch, move, block, take damage, and fight an AI
+    opponent.
+  </p>
+
+  <table>
+    <tr><th>Initial plan</th><th>What went wrong</th><th>Final decision</th></tr>
+    <tr><td>Simple two-player hand-gesture game</td><td>It was fun, but too small to test a richer ML control system</td><td>Street-Pyter fighting game with webcam motion control</td></tr>
+    <tr><td>Full-body motion control</td><td>Laptop webcam could not see the whole body reliably</td><td>Upper-body control only</td></tr>
+    <tr><td>Arm extension = punch</td><td>Depth-axis motion was hard to see in 2D webcam view</td><td>Arm raise = punch</td></tr>
+    <tr><td>Hip-center normalization</td><td>Hips were noisy or near the frame edge</td><td>Shoulder-center normalization</td></tr>
+    <tr><td>LSTM / RNN sequence model</td><td>Real-time integration was simpler without hidden state</td><td>TCN</td></tr>
+    <tr><td>Public skeleton pretraining</td><td>Kinect vs MediaPipe domain gap</td><td>Quick-record in-domain data</td></tr>
+    <tr><td>Fixed thresholds</td><td>Brittle across users and setups</td><td>Learned single-user TCN + adaptive baseline</td></tr>
+  </table>
+</section>
+
+<section id="ai-needed">
+  <h2>Was AI Needed?</h2>
+  <p>
+    Honestly, not at first. AI was not needed for the first playable demo.
+    The rule-based detector was enough to prove that webcam motion could control the game at all.
+    That baseline was useful because it gave the project a working version before the model worked.
+  </p>
+  <p>
+    AI started to matter when personalization and temporal patterns became important. A trained model can
+    adapt better to one person's movement style than fixed thresholds can, and a 20-frame window can capture
+    motion context that a single frame misses. But even then, a classifier with 100% validation accuracy is
+    not automatically a good game controller. Calibration, smoothing, cooldowns, and the named-action mapping
+    were also necessary.
+  </p>
+</section>
+
+<section id="failures">
+  <h2>Failure Modes</h2>
+  <table>
+    <tr><th>Failure</th><th>Cause</th><th>Fix</th></tr>
+    <tr><td>Full body not detected</td><td>Laptop webcam framing</td><td>Upper-body mode</td></tr>
+    <tr><td>Arm extension invisible</td><td>Depth-axis motion</td><td>Arm raise detection</td></tr>
+    <tr><td>Idle false triggers</td><td>Body sway</td><td>Smoothing</td></tr>
+    <tr><td>Lean ambiguity</td><td>Posture and camera variation</td><td>Adaptive baseline</td></tr>
+    <tr><td>Rule detector weak</td><td>Fixed thresholds</td><td>Single-user TCN</td></tr>
+    <tr><td>Overfitting</td><td>One-person data</td><td>Quick-record / future multi-user data</td></tr>
+    <tr><td>NTU transfer failed</td><td>Domain gap</td><td>Use in-domain webcam data</td></tr>
+  </table>
+</section>
+
+<section id="course">
+  <h2>Course Connection</h2>
+  <p>
+    In the end, this project matched the course pipeline pretty directly: data collection, feature design,
+    model choice, train/validation split, loss and accuracy curves, confusion matrix, hyperparameter tuning,
+    and then a downstream task where the prediction actually changes system behavior. That last part made the
+    project more interesting for us, because a model metric that looks good in a notebook can still feel bad
+    in a real interaction loop.
+  </p>
+</section>
+
+<section id="ethics">
+  <h2>Ethics</h2>
+  <p>
+    Webcam and body-motion data are sensitive. Local processing is safer than cloud processing, and this project
+    keeps pose extraction and inference on the local machine. Even so, recordings should only be made with consent,
+    and users should know what is stored.
+  </p>
+  <p>
+    Movement-based interfaces can also exclude people. A system trained on one person's body may not work equally
+    for other bodies, and some users may not be able to perform the required gestures comfortably. For that reason,
+    keyboard fallback should remain available instead of being treated as an old mode that no one should use.
+  </p>
+</section>
+
+<section id="future">
+  <h2>Future Work</h2>
+  <ul>
+    <li>Collect data from 10 to 20 users instead of one user.</li>
+    <li>Run leave-one-user-out evaluation for a real generalization test.</li>
+    <li>Compare TCN against LSTM and a small Transformer.</li>
+    <li>Add a confidence threshold before firing actions.</li>
+    <li>Improve the calibration and quick-record UI.</li>
+    <li>Make the AI opponent more interesting than a simple random behavior loop.</li>
+    <li>Add more gestures only after the base five are stable.</li>
+    <li>Add a visual feedback overlay during play so the user can see what the detector sees.</li>
+  </ul>
+</section>
+
+<section id="references">
+  <h2>References</h2>
+  <ol class="references">
+    <li>
+      Google AI Edge. <em>MediaPipe Pose Landmarker / BlazePose documentation</em>.
+      <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker">ai.google.dev/edge/mediapipe</a>.
+    </li>
+    <li>
+      Bazarevsky, Valentin, Ivan Googharts, Valentin Bazarevsky, et al.
+      "BlazePose: On-device Real-time Body Pose Tracking."
+      <em>CVPR Workshop on Computer Vision for Augmented and Virtual Reality</em>, 2020.
+      <a href="https://arxiv.org/abs/2006.10204">arXiv:2006.10204</a>.
+    </li>
+    <li>
+      Bai, Shaojie, J. Zico Kolter, and Vladlen Koltun.
+      "An Empirical Evaluation of Generic Convolutional and Recurrent Networks for Sequence Modeling."
+      2018. <a href="https://arxiv.org/abs/1803.01271">arXiv:1803.01271</a>.
+    </li>
+    <li>
+      Shahroudy, Amir, Jun Liu, Tian-Tsong Ng, and Gang Wang.
+      "NTU RGB+D: A Large Scale Dataset for 3D Human Activity Analysis."
+      <em>CVPR</em>, 2016. <a href="https://arxiv.org/abs/1604.02808">arXiv:1604.02808</a>.
+    </li>
+    <li>
+      GeeseGoo. <em>Street-Pyter</em>. Base fighting game repository.
+      <a href="https://github.com/GeeseGoo/Street-Pyter">github.com/GeeseGoo/Street-Pyter</a>.
+    </li>
+    <li>
+      Earlier prototype repository: <a href="https://github.com/beenbeenp/Gesture-Game-main"><em>Gesture-Game-main</em></a>.
+    </li>
+  </ol>
+</section>
+
+</main>
+
+<footer>
+  <p>Gestra final report. Code, figures, and local assets are included with the submission.</p>
+</footer>
+
+</body>
+</html>

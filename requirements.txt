@@ -1,0 +1,13 @@
+pygame==2.5.2
+
+opencv-contrib-python>=4.9
+mediapipe>=0.10
+
+torch>=2.2
+numpy>=1.26
+scikit-learn>=1.4
+
+# Notebook / experiment analysis
+jupyter>=1.0
+pandas>=2.1
+matplotlib>=3.8
